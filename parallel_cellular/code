@@ -1,0 +1,70 @@
+import numpy as np
+import matplotlib.pyplot as plt
+
+print("==========================================================")
+print("Name: Varshita | USN: 1BF24CS188")
+print("Program 6: Parallel Cellular Algorithm - Grid Scheduling")
+print("==========================================================")
+
+# STEP 1: Define Tasks, Execution Times & Makespan Fitness (From Observation Book)
+# Tasks T1=4s, T2=3s, T3=2s, T4=1s scheduled across 2 Processors (0 = P1, 1 = P2)
+task_times = np.array([4, 3, 2, 1])
+
+def evaluate_makespan(schedule):
+    p1_time = np.sum(task_times[schedule == 0])
+    p2_time = np.sum(task_times[schedule == 1])
+    return max(p1_time, p2_time), p1_time, p2_time
+
+# STEP 2 & 3: Initialize 3 Cells in a Ring Topology (C1 <-> C2 <-> C3 <-> C1)
+cells = [
+    np.array([0, 0, 1, 1]),  # Cell 1: P1={T1,T2}=7s, P2={T3,T4}=3s -> Makespan = 7s
+    np.array([0, 1, 0, 1]),  # Cell 2: P1={T1,T3}=6s, P2={T2,T4}=4s -> Makespan = 6s
+    np.array([0, 1, 1, 0])   # Cell 3: P1={T1,T4}=5s, P2={T2,T3}=5s -> Makespan = 5s
+]
+NUM_CELLS = len(cells)
+MAX_ITER = 4
+
+# STEP 4 & 5: Evaluate Initial Cell Fitnesses
+print("\n--- Initial Ring Cellular Grid ---")
+for idx, cell in enumerate(cells):
+    ms, p1, p2 = evaluate_makespan(cell)
+    print(f"Cell {idx+1} (C{idx+1}): P1={p1}s, P2={p2}s | Initial Makespan = {ms}s")
+
+history = [min(evaluate_makespan(c)[0] for c in cells)]
+
+# STEP 6: Synchronous Parallel Cellular Update Loop
+for it in range(1, MAX_ITER + 1):
+    next_cells = []
+    for i in range(NUM_CELLS):
+        # Identify Ring Neighbors: Left (i-1)%N and Right (i+1)%N
+        left_nb = cells[(i - 1) % NUM_CELLS]
+        right_nb = cells[(i + 1) % NUM_CELLS]
+        local_neighborhood = [left_nb, cells[i], right_nb]
+        
+        # Select best schedule in local neighborhood (minimum makespan)
+        best_local = min(local_neighborhood, key=lambda s: evaluate_makespan(s)[0])
+        next_cells.append(best_local.copy())
+        
+    cells = next_cells
+    best_ms = min(evaluate_makespan(c)[0] for c in cells)
+    history.append(best_ms)
+    
+    print(f"\nIteration {it} Updated Makespans:")
+    for idx, cell in enumerate(cells):
+        ms, p1, p2 = evaluate_makespan(cell)
+        print(f"  C{idx+1}: P1={p1}s, P2={p2}s -> Updated Makespan = {ms}s")
+
+# STEP 7: Output Final Balanced Grid Schedule
+best_cell = min(cells, key=lambda s: evaluate_makespan(s)[0])
+final_ms, p1_final, p2_final = evaluate_makespan(best_cell)
+p1_tasks = [f"T{i+1}" for i, p in enumerate(best_cell) if p == 0]
+p2_tasks = [f"T{i+1}" for i, p in enumerate(best_cell) if p == 1]
+
+print("\n--- Final Optimized Grid Schedule ---")
+print(f"Processor P1 Tasks : {p1_tasks} = {p1_final} sec")
+print(f"Processor P2 Tasks : {p2_tasks} = {p2_final} sec")
+print(f"Balanced Makespan  : {final_ms} sec (Improved from initial 7 sec)")
+
+plt.plot(range(len(history)), history, marker='o', color='teal')
+plt.xlabel("Iteration"); plt.ylabel("Best Grid Makespan (sec)"); plt.title("PCA - Grid Computing Task Scheduling")
+plt.grid(True); plt.show()

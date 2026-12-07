@@ -1,97 +1,80 @@
 import numpy as np
 import matplotlib.pyplot as plt
+from math import gamma, sin, pi
 
 print("==========================================================")
 print("Name: Varshita | USN: 1BF24CS188")
 print("Program 4: Cuckoo Search - Traveling Salesman Problem")
 print("==========================================================")
 
-# STEP 1: Define Graph Distances Between Cities A, B, C, D (From Observation Book)
-cities = ['A', 'B', 'C', 'D']
-dist_matrix = {
-    ('A','B'): 2, ('B','A'): 2,
-    ('B','C'): 2, ('C','B'): 2,
-    ('C','D'): 2, ('D','C'): 2,
-    ('D','A'): 3, ('A','D'): 3,
-    ('A','C'): 4, ('C','A'): 4,
-    ('B','D'): 3, ('D','B'): 3
-}
+# STEP 1: Random cities and distance matrix
+np.random.seed(11)
+N = 15
+coords = np.random.rand(N, 2) * 100
+dist = np.sqrt(((coords[:, None, :] - coords[None, :, :]) ** 2).sum(-1))
 
-def calculate_tour_distance(route):
-    total = 0
-    for i in range(len(route)):
-        u = route[i]
-        v = route[(i + 1) % len(route)]
-        total += dist_matrix[(u, v)]
-    return total
+def tour_distance(route):
+    return sum(dist[route[i], route[(i + 1) % N]] for i in range(N))
 
-# STEP 2 & 3: Initialize Parameters & Initial 4 Host Nests (From Observation Book)
-NUM_NESTS = 4
-PA = 0.25         # Discovery probability -> Na = Pa * N = 0.25 * 4 = 1 nest abandoned
-MAX_ITER = 5
+def levy_step(beta=1.5):
+    # Mantegna's algorithm for a Levy-distributed step length
+    sigma = (gamma(1 + beta) * sin(pi * beta / 2) /
+             (gamma((1 + beta) / 2) * beta * 2 ** ((beta - 1) / 2))) ** (1 / beta)
+    u = np.random.normal(0, sigma)
+    v = np.random.normal(0, 1)
+    return abs(u / abs(v) ** (1 / beta))
 
-nests = [
-    ['A', 'B', 'C', 'D'],  # W1 -> 2+2+2+3 = 9
-    ['A', 'C', 'B', 'D'],  # W2 -> 4+2+3+3 = 12
-    ['A', 'B', 'D', 'C'],  # W3 -> 2+3+2+4 = 11
-    ['A', 'C', 'D', 'B']   # W4 -> 4+2+3+2 = 11
-]
-
-# STEP 4: Evaluate Initial Fitness of All Nests
-fitnesses = [calculate_tour_distance(n) for n in nests]
-print("--- Initial Nests (Step 3 & 4) ---")
-for idx, (n, f) in enumerate(zip(nests, fitnesses)):
-    print(f"W{idx+1}: {' -> '.join(n + [n[0]])} | Distance = {f}")
-
-history = [min(fitnesses)]
-
-# Levy Flight / Swap Perturbation Operator
-def levy_flight_swap(route):
+def levy_flight(route, alpha=1.0):
+    # Levy step length decides how many city swaps (small moves common, big jumps rare)
     new_route = route.copy()
-    i, j = np.random.choice([1, 2, 3], size=2, replace=False)
-    new_route[i], new_route[j] = new_route[j], new_route[i]
+    n_swaps = 1 + int(alpha * levy_step())
+    for _ in range(min(n_swaps, N - 1)):
+        i, j = np.random.choice(range(1, N), 2, replace=False)
+        new_route[i], new_route[j] = new_route[j], new_route[i]
     return new_route
 
-# STEP 5: Main Cuckoo Search Loop
+def random_route():
+    return [0] + [int(x) for x in np.random.permutation(range(1, N))]
+
+# STEP 2-3: Parameters and random nests
+NUM_NESTS, PA, MAX_ITER = 25, 0.25, 200
+nests = [random_route() for _ in range(NUM_NESTS)]
+fits = np.array([tour_distance(r) for r in nests])
+
+best_dist = fits.min()
+best_route = nests[int(fits.argmin())].copy()
+best_hist, avg_hist = [best_dist], [fits.mean()]
+
+# STEP 4-5: Main loop
 for it in range(1, MAX_ITER + 1):
-    # 5a. Generate new solution via Levy flight swap
-    if it == 1:
-        cuckoo_route = ['A', 'C', 'D', 'B']  # Exact W2' from observation book
-    else:
-        rand_idx = np.random.randint(NUM_NESTS)
-        cuckoo_route = levy_flight_swap(nests[rand_idx])
-        
-    cuckoo_fit = calculate_tour_distance(cuckoo_route)
-    
-    # 5c & 5d. Compare with a randomly chosen nest and replace if better
-    target_idx = 1 if it == 1 else np.random.randint(NUM_NESTS)
-    if cuckoo_fit <= fitnesses[target_idx]:
-        nests[target_idx] = cuckoo_route
-        fitnesses[target_idx] = cuckoo_fit
-        
-    # 5e & 5f. Abandon worst fraction (Na = Pa * N = 1 nest) and generate new route
-    worst_idx = int(np.argmax(fitnesses))
-    
-    if it == 1:
-        replacement_route = ['A', 'D', 'C', 'B']  # Exact W2'' from observation book (dist = 9)
-    else:
-        perm = list(np.random.permutation(['B', 'C', 'D']))
-        replacement_route = ['A'] + perm
-        
-    nests[worst_idx] = replacement_route
-    fitnesses[worst_idx] = calculate_tour_distance(replacement_route)
-    
-    best_dist = min(fitnesses)
-    history.append(best_dist)
-    print(f"Iteration {it} | Best Distance = {best_dist} | Best Path = {' -> '.join(nests[np.argmin(fitnesses)] + ['A'])}")
+    for i in range(NUM_NESTS):
+        cuckoo = levy_flight(nests[i])                    # lay egg via Levy flight
+        c_fit = tour_distance(cuckoo)
+        j = np.random.randint(NUM_NESTS)                  # random host nest
+        if c_fit < fits[j]:
+            nests[j], fits[j] = cuckoo, c_fit
 
-# STEP 6: Display Final Shortest TSP Tour
-best_idx = int(np.argmin(fitnesses))
-best_path = nests[best_idx]
+    # Abandon the worst fraction Pa of nests and build new random ones
+    n_abandon = max(1, int(PA * NUM_NESTS))
+    worst = np.argsort(fits)[-n_abandon:]
+    for w in worst:
+        nests[w] = random_route()
+        fits[w] = tour_distance(nests[w])
+
+    k = int(fits.argmin())
+    if fits[k] < best_dist:
+        best_dist, best_route = fits[k], nests[k].copy()
+    best_hist.append(best_dist)
+    avg_hist.append(fits.mean())
+    if it % 20 == 0 or it == 1:
+        print(f"Iteration {it:03d} | Best Distance = {best_dist:.2f} | Avg = {avg_hist[-1]:.2f}")
+
 print("\n--- Final Result ---")
-print("Shortest TSP Path :", " -> ".join(best_path + [best_path[0]]))
-print("Minimum Distance  :", fitnesses[best_idx])
+print("Shortest TSP Path :", " -> ".join(map(str, best_route + [best_route[0]])))
+print(f"Minimum Distance  : {best_dist:.3f}")
 
-plt.plot(range(len(history)), history, marker='o', color='purple')
-plt.xlabel("Iteration"); plt.ylabel("Best Tour Distance"); plt.title("Cuckoo Search - TSP Optimization")
-plt.grid(True); plt.show()
+plt.plot(range(len(best_hist)), best_hist, color='green', label="Best distance")
+plt.plot(range(len(avg_hist)), avg_hist, linestyle='--', color='gray', label="Average distance")
+plt.xlabel("Iteration"); plt.ylabel("Tour Distance")
+plt.title("Cuckoo Search - TSP")
+plt.legend(); plt.grid(True); plt.show()

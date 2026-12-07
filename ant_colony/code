@@ -1,68 +1,117 @@
 import numpy as np
+import heapq
 import matplotlib.pyplot as plt
 
 print("==========================================================")
 print("Name: Varshita | USN: 1BF24CS188")
-print("Program 3: ACO - Wireless Sensor Network (WSN) Routing")
+print("Program 6: ACO - Wireless Sensor Network (WSN) Routing")
 print("==========================================================")
 
-# STEP 1: Define WSN Topology & Link Energy Consumption (From Observation Book)
-# Routes from Source (S) to Base Station (BS):
-# R1: S -> A -> C -> BS (Link energies: 2 + 3 + 2 = 7)
-# R2: S -> B -> D -> BS (Link energies: 4 + 2 + 3 = 9)
-routes = {
-    "R1 (S -> A -> C -> BS)": {"edges": [("S","A"), ("A","C"), ("C","BS")], "energy_cost": 2 + 3 + 2},
-    "R2 (S -> B -> D -> BS)": {"edges": [("S","B"), ("B","D"), ("D","BS")], "energy_cost": 4 + 2 + 3}
-}
+# STEP 1: Random WSN. Node 0 = Source (S), last node = Base Station (BS)
+np.random.seed(2)
+NUM_NODES = 25
+pos = np.random.rand(NUM_NODES, 2) * 100
+pos[0] = [0, 0]
+pos[-1] = [100, 100]
+S, BS = 0, NUM_NODES - 1
+d = np.sqrt(((pos[:, None, :] - pos[None, :, :]) ** 2).sum(-1))
 
-# Heuristic Value: eta_ij = 1 / E_ij (Higher heuristic = lower energy consumption)
-eta_SA = 1.0 / 2.0  # 0.50
-eta_SB = 1.0 / 4.0  # 0.25
+def build_graph(radius):
+    adj = (d <= radius) & (d > 0)
+    # connectivity check (BFS from S)
+    seen, stack = {S}, [S]
+    while stack:
+        u = stack.pop()
+        for v in np.where(adj[u])[0]:
+            if v not in seen:
+                seen.add(v); stack.append(v)
+    return adj, BS in seen
 
-# STEP 2 & 3: Initialize ACO Parameters & Pheromone Trails
-NUM_ANTS = 4
-ALPHA = 1.0
-BETA = 2.0
-RHO = 0.5          # Evaporation rate
-Q = 100.0          # Pheromone deposit constant
-MAX_ITER = 10
+radius = 30
+adj, ok = build_graph(radius)
+while not ok:
+    radius += 5
+    adj, ok = build_graph(radius)
 
-tau_SA = 1.0       # Initial pheromone on S -> A
-tau_SB = 1.0       # Initial pheromone on S -> B
+# Link energy E_ij = electronics cost + d^2 amplifier cost
+E = np.where(adj, 1.0 + d ** 2 / 100.0, np.inf)
+# Heuristic eta_ij = 1 / (E_ij + estimated energy from node j to BS)
+# (lower energy => higher eta; the BS-distance term stops ants wandering away from the sink)
+est_to_BS = d[:, BS] ** 2 / 100.0
+eta = np.where(adj, 1.0 / np.where(adj, E + est_to_BS[None, :], 1.0), 0.0)
 
-print(f"Heuristic Values: eta(S->A) = {eta_SA}, eta(S->B) = {eta_SB}")
-history_tau_SA, history_tau_SB = [], []
+# STEP 2-3: Parameters and pheromone
+NUM_ANTS, MAX_ITER = 30, 60
+ALPHA, BETA, RHO, Q = 1.0, 2.0, 0.3, 100.0
+tau = np.where(adj, 1.0, 0.0)
 
-# STEP 4 & 5: Iterative Ant Routing, Evaporation & Pheromone Deposition
+def route_energy(path):
+    return sum(E[path[i], path[i + 1]] for i in range(len(path) - 1))
+
+def ant_walk():
+    path, visited = [S], {S}
+    while path[-1] != BS:
+        u = path[-1]
+        cand = [v for v in np.where(adj[u])[0] if v not in visited]
+        if not cand:
+            return None                       # dead end -> ant fails
+        w = np.array([(tau[u, v] ** ALPHA) * (eta[u, v] ** BETA) for v in cand])
+        v = cand[np.random.choice(len(cand), p=w / w.sum())]
+        path.append(int(v)); visited.add(int(v))
+    return path
+
+# STEP 4: Global best
+best_path, best_E = None, float('inf')
+best_hist, avg_hist = [], []
+
+# STEP 5: Main loop
 for it in range(1, MAX_ITER + 1):
-    # 5a. Transition Probability P_ij = (tau^alpha * eta^beta) / sum(tau^alpha * eta^beta)
-    desirability_SA = (tau_SA ** ALPHA) * (eta_SA ** BETA)
-    desirability_SB = (tau_SB ** ALPHA) * (eta_SB ** BETA)
-    total_desirability = desirability_SA + desirability_SB
-    
-    prob_SA = desirability_SA / total_desirability
-    prob_SB = desirability_SB / total_desirability
-    
-    # 5b & 5c. Pheromone Evaporation & Deposition: tau_new = (1 - rho)*tau_old + (Q / E_route)
-    delta_tau_R1 = Q / routes["R1 (S -> A -> C -> BS)"]["energy_cost"]  # 100 / 7 = 14.286
-    delta_tau_R2 = Q / routes["R2 (S -> B -> D -> BS)"]["energy_cost"]  # 100 / 9 = 11.111
-    
-    tau_SA = (1 - RHO) * tau_SA + delta_tau_R1
-    tau_SB = (1 - RHO) * tau_SB + delta_tau_R2
-    
-    history_tau_SA.append(tau_SA)
-    history_tau_SB.append(tau_SB)
-    
-    if it == 1 or it % 2 == 0:
-        print(f"Iter {it:02d} | P(S->A)={prob_SA*100:5.1f}%, P(S->B)={prob_SB*100:5.1f}% | tau_SA={tau_SA:.3f}, tau_SB={tau_SB:.3f}")
+    routes = []
+    for _ in range(NUM_ANTS):
+        p = ant_walk()
+        if p is not None:
+            e = route_energy(p)
+            routes.append((p, e))
+            if e < best_E:
+                best_E, best_path = e, p
+    # Evaporation
+    tau *= (1 - RHO)
+    # Deposit Q / E_route on used links
+    for p, e in routes:
+        for i in range(len(p) - 1):
+            tau[p[i], p[i + 1]] += Q / e
+            tau[p[i + 1], p[i]] += Q / e
+    # Elitist reinforcement: global-best route deposits extra pheromone
+    for i in range(len(best_path) - 1):
+        tau[best_path[i], best_path[i + 1]] += Q / best_E
+        tau[best_path[i + 1], best_path[i]] += Q / best_E
+    tau = np.where(adj, np.maximum(tau, 1e-3), 0.0)
+    best_hist.append(best_E)
+    avg_hist.append(np.mean([e for _, e in routes]) if routes else np.nan)
+    if it % 5 == 0 or it == 1:
+        print(f"Iteration {it:02d} | Best Energy = {best_E:.3f} | Avg Ant Energy = {avg_hist[-1]:.3f}")
 
-# STEP 6: Output Optimal Energy-Efficient WSN Path
+# Exact shortest-energy path (Dijkstra) to verify
+dd = {S: 0.0}
+pq = [(0.0, S)]
+while pq:
+    c, u = heapq.heappop(pq)
+    if c > dd.get(u, float('inf')):
+        continue
+    for v in np.where(adj[u])[0]:
+        nc = c + E[u, v]
+        if nc < dd.get(int(v), float('inf')):
+            dd[int(v)] = nc
+            heapq.heappush(pq, (nc, int(v)))
+
+name = lambda n: "S" if n == S else ("BS" if n == BS else f"N{n}")
 print("\n--- Final Output ---")
-print("Selected Optimal WSN Route : S -> A -> C -> BS")
-print("Total Energy Consumption   : 7 units (Lowest Energy Path)")
-print(f"Final Pheromone Intensity  : tau(S->A) = {tau_SA:.3f} vs tau(S->B) = {tau_SB:.3f}")
+print("Selected WSN Route :", " -> ".join(name(n) for n in best_path))
+print(f"Total Energy       : {best_E:.3f} units")
+print(f"Optimal (Dijkstra) : {dd[BS]:.3f} units")
 
-plt.plot(range(1, MAX_ITER + 1), history_tau_SA, label="Route 1: S->A->C->BS (Energy=7)", marker='o')
-plt.plot(range(1, MAX_ITER + 1), history_tau_SB, label="Route 2: S->B->D->BS (Energy=9)", marker='s')
-plt.xlabel("Iteration"); plt.ylabel("Pheromone Intensity"); plt.title("ACO - WSN Energy-Efficient Routing")
+plt.plot(range(1, MAX_ITER + 1), best_hist, marker='o', markersize=3, label="Best route energy")
+plt.plot(range(1, MAX_ITER + 1), avg_hist, linestyle='--', color='gray', label="Average ant energy")
+plt.xlabel("Iteration"); plt.ylabel("Route Energy (units)")
+plt.title("ACO - WSN Energy-Efficient Routing")
 plt.legend(); plt.grid(True); plt.show()

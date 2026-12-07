@@ -6,86 +6,75 @@ print("Name: Varshita | USN: 1BF24CS188")
 print("Program 1: Genetic Algorithm - 0/1 Knapsack Problem")
 print("==========================================================")
 
-# STEP 1: Define Problem Data & Fitness Function (Exact Observation Book Values)
-weights = np.array([2, 3, 4, 5, 6])
-values  = np.array([20, 30, 40, 50, 60])
-CAPACITY = 10
-NUM_BITS = 5
+# STEP 1: Problem data (random instance so the GA has real work to do)
+np.random.seed(7)
+NUM_ITEMS = 20
+weights = np.random.randint(5, 40, NUM_ITEMS)
+values = np.random.randint(10, 100, NUM_ITEMS)
+CAPACITY = int(0.4 * weights.sum())
 
-def calculate_fitness(chrom):
-    total_w = np.sum(chrom * weights)
-    total_v = np.sum(chrom * values)
-    # Feasible solution if weight <= Capacity, else 0
-    return total_v if total_w <= CAPACITY else 0
+def fitness(chrom):
+    # fitness = total value if weight <= capacity, else 0
+    return int(np.sum(chrom * values)) if np.sum(chrom * weights) <= CAPACITY else 0
 
-# STEP 2: Initialize Parameters
-POP_SIZE = 4
+# STEP 2: Parameters
+POP_SIZE = 30
 CROSSOVER_RATE = 0.8
-MUTATION_RATE = 0.1
-GENERATIONS = 10
-np.random.seed(1)
+MUTATION_RATE = 0.02
+GENERATIONS = 60
 
-# STEP 3: Initial Binary Population (From Observation Book Example)
-population = np.array([
-    [1, 0, 1, 0, 0],  # Weight = 6, Value = 60
-    [0, 1, 0, 1, 0],  # Weight = 8, Value = 80
-    [1, 1, 0, 0, 0],  # Weight = 5, Value = 50
-    [0, 0, 0, 1, 1]   # Weight = 11 (>10), Fitness = 0
-])
+# STEP 3: Initial random binary population (sparse so most start feasible)
+population = (np.random.rand(POP_SIZE, NUM_ITEMS) < 0.3).astype(int)
 
-print("\n--- Initial Population Evaluation (Step 4 & 5) ---")
-for idx, chrom in enumerate(population):
-    w = np.sum(chrom * weights)
-    v = np.sum(chrom * values)
-    f = calculate_fitness(chrom)
-    print(f"Chromosome {idx+1}: {''.join(map(str, chrom))} | Weight={w}, Value={v}, Fitness={f}")
+best_hist, avg_hist = [], []
+best_chrom, best_fit = None, -1
 
-history = []
-
-# STEP 5 - 12: Evolutionary Loop
+# STEP 4-5: Evolutionary loop
 for gen in range(1, GENERATIONS + 1):
-    # Calculate Fitness for each chromosome
-    fitnesses = np.array([calculate_fitness(c) for c in population])
-    total_fit = np.sum(fitnesses)
-    
-    # STEP 6: Roulette Wheel Selection Probabilities
-    probs = fitnesses / total_fit if total_fit > 0 else np.ones(POP_SIZE) / POP_SIZE
-    selected_indices = np.random.choice(POP_SIZE, size=POP_SIZE, p=probs)
-    selected_pop = population[selected_indices]
-    
-    new_population = []
-    # STEP 7 & 8: Take Selected Individuals in Pairs & Single-Point Crossover
-    for i in range(0, POP_SIZE, 2):
-        p1, p2 = selected_pop[i].copy(), selected_pop[i+1].copy()
-        if np.random.rand() < CROSSOVER_RATE:
-            cp = np.random.randint(1, NUM_BITS)
+    fits = np.array([fitness(c) for c in population])
+    i = int(np.argmax(fits))
+    if fits[i] > best_fit:
+        best_fit, best_chrom = fits[i], population[i].copy()
+    best_hist.append(best_fit)
+    avg_hist.append(fits.mean())
+
+    # Roulette wheel selection
+    probs = fits / fits.sum() if fits.sum() > 0 else np.ones(POP_SIZE) / POP_SIZE
+    selected = population[np.random.choice(POP_SIZE, POP_SIZE, p=probs)]
+
+    new_pop = [best_chrom.copy()]  # elitism: keep the best
+    for k in range(0, POP_SIZE, 2):
+        p1, p2 = selected[k].copy(), selected[(k + 1) % POP_SIZE].copy()
+        if np.random.rand() < CROSSOVER_RATE:          # single-point crossover
+            cp = np.random.randint(1, NUM_ITEMS)
             c1 = np.concatenate([p1[:cp], p2[cp:]])
             c2 = np.concatenate([p2[:cp], p1[cp:]])
         else:
             c1, c2 = p1, p2
-            
-        # STEP 9: Bit-Flip Mutation for every offspring
-        for child in (c1, c2):
-            for b in range(NUM_BITS):
-                if np.random.rand() < MUTATION_RATE:
-                    child[b] = 1 - child[b]
-            new_population.append(child)
-            
-    # STEP 10 & 11: Form New Population & Calculate Fitness
-    population = np.array(new_population)
-    fitnesses = np.array([calculate_fitness(c) for c in population])
-    best_idx = np.argmax(fitnesses)
-    history.append(fitnesses[best_idx])
-    print(f"Generation {gen:02d} | Best Chromosome: {''.join(map(str, population[best_idx]))} | Max Fitness: {fitnesses[best_idx]}")
+        for child in (c1, c2):                          # bit-flip mutation
+            flip = np.random.rand(NUM_ITEMS) < MUTATION_RATE
+            child[flip] = 1 - child[flip]
+            new_pop.append(child)
+    population = np.array(new_pop[:POP_SIZE])
 
-# STEP 12 & 13: Display Final Best Chromosome
-final_fitnesses = np.array([calculate_fitness(c) for c in population])
-best = population[np.argmax(final_fitnesses)]
+    if gen % 10 == 0 or gen == 1:
+        print(f"Generation {gen:02d} | Best Fitness: {best_fit} | Avg Fitness: {avg_hist[-1]:.1f}")
+
+# Exact optimum (dynamic programming) for comparison
+dp = [0] * (CAPACITY + 1)
+for w, v in zip(weights, values):
+    w, v = int(w), int(v)
+    for c in range(CAPACITY, w - 1, -1):
+        dp[c] = max(dp[c], dp[c - w] + v)
+
 print("\n--- Final Result ---")
-print("Best Chromosome :", ''.join(map(str, best)))
-print(f"Total Weight    : {np.sum(best * weights)} / {CAPACITY}")
-print(f"Maximum Value   : {calculate_fitness(best)}")
+print("Best Chromosome :", ''.join(map(str, best_chrom)))
+print(f"Total Weight    : {np.sum(best_chrom * weights)} / {CAPACITY}")
+print(f"GA Max Value    : {best_fit}")
+print(f"True Optimum(DP): {dp[CAPACITY]}")
 
-plt.plot(range(1, GENERATIONS + 1), history, marker='o')
-plt.xlabel("Generation"); plt.ylabel("Max Fitness (Value)"); plt.title("GA - 0/1 Knapsack Optimization")
-plt.grid(True); plt.show()
+plt.plot(range(1, GENERATIONS + 1), best_hist, marker='o', label="Best fitness")
+plt.plot(range(1, GENERATIONS + 1), avg_hist, linestyle='--', label="Average fitness")
+plt.xlabel("Generation"); plt.ylabel("Fitness (Value)")
+plt.title("GA - 0/1 Knapsack Optimization")
+plt.legend(); plt.grid(True); plt.show()

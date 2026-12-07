@@ -3,93 +3,69 @@ import matplotlib.pyplot as plt
 
 print("==========================================================")
 print("Name: Varshita | USN: 1BF24CS188")
-print("Program 5: Grey Wolf Optimizer - Cloud Task Scheduling")
+print("Program 3: Grey Wolf Optimizer - Cloud Task Scheduling")
 print("==========================================================")
 
-# STEP 1: Define Cloud VMs, Task Lengths & ETC Matrix (From Observation Book)
-vm_mips = np.array([1000.0, 2000.0])               # VM1 = 1000 MIPS, VM2 = 2000 MIPS
-task_lengths = np.array([2000.0, 4000.0, 6000.0])  # T1, T2, T3 in MI
+# STEP 1: Random cloud instance: heterogeneous VMs, independent tasks
+np.random.seed(5)
+NUM_TASKS = 30
+vm_mips = np.array([1000.0, 1500.0, 2000.0, 2500.0, 3000.0])
 NUM_VMS = len(vm_mips)
-NUM_TASKS = len(task_lengths)
+task_len = np.random.randint(1000, 9000, NUM_TASKS).astype(float)
 
-# Expected Time to Compute (ETC) Matrix = Task Length / VM MIPS
-etc_matrix = np.zeros((NUM_TASKS, NUM_VMS))
-for i in range(NUM_TASKS):
-    for j in range(NUM_VMS):
-        etc_matrix[i][j] = task_lengths[i] / vm_mips[j]
+# ETC = Task Length / VM MIPS
+etc = task_len[:, None] / vm_mips[None, :]
 
-print("\n--- Expected Time to Compute (ETC) Matrix (sec) ---")
-print("       VM1   VM2")
-for i in range(NUM_TASKS):
-    print(f"T{i+1}:   {etc_matrix[i][0]:.1f}s  {etc_matrix[i][1]:.1f}s")
+def makespan(pos):
+    assign = np.clip(np.round(pos).astype(int), 0, NUM_VMS - 1)
+    loads = np.zeros(NUM_VMS)
+    np.add.at(loads, assign, etc[np.arange(NUM_TASKS), assign])
+    return loads.max(), loads
 
-# Fitness Function: Makespan = max(Execution Time across all VMs)
-def calculate_makespan(wolf_pos):
-    assign = np.clip(np.round(wolf_pos).astype(int), 0, NUM_VMS - 1)
-    vm_times = [0.0, 0.0]
-    for task_idx, vm_idx in enumerate(assign):
-        vm_times[vm_idx] += etc_matrix[task_idx][vm_idx]
-    return max(vm_times), vm_times
+# STEP 2-3: Parameters and random wolves (position = VM index per task)
+NUM_WOLVES, MAX_ITER = 20, 100
+wolves = np.random.uniform(0, NUM_VMS - 1, (NUM_WOLVES, NUM_TASKS))
 
-# STEP 2 & 3: Initialize Wolf Population (Exact Observation Book Initial Wolves)
-# 0 = VM1, 1 = VM2
-wolves = np.array([
-    [0.0, 0.0, 1.0],  # W1: [VM1, VM1, VM2] -> VM1=6s, VM2=3s -> Makespan = 6s
-    [0.0, 1.0, 1.0],  # W2: [VM1, VM2, VM2] -> VM1=2s, VM2=5s -> Makespan = 5s (Alpha)
-    [1.0, 1.0, 0.0]   # W3: [VM2, VM2, VM1] -> VM1=6s, VM2=3s -> Makespan = 6s
-])
-NUM_WOLVES = len(wolves)
-MAX_ITER = 5
+scores = np.array([makespan(w)[0] for w in wolves])
+best_score, best_pos = scores.min(), wolves[scores.argmin()].copy()
+best_hist, avg_hist = [best_score], [scores.mean()]
+print(f"Initial Best Makespan: {best_score:.3f}s")
 
-# STEP 4 & 5: Evaluate Initial Fitness & Rank Alpha, Beta, Delta
-print("\n--- Initial Wolf Pack Evaluation ---")
-scores = []
-for idx, w in enumerate(wolves):
-    ms, loads = calculate_makespan(w)
-    scores.append(ms)
-    print(f"W{idx+1}: {['VM'+str(int(v)+1) for v in w]} | VM1={loads[0]:.0f}s, VM2={loads[1]:.0f}s | Makespan={ms:.0f}s")
-
-order = np.argsort(scores)
-alpha, beta, delta = wolves[order[0]].copy(), wolves[order[1]].copy(), wolves[order[2]].copy()
-alpha_score, beta_score, delta_score = scores[order[0]], scores[order[1]], scores[order[2]]
-print(f"\nLeaders -> Alpha: {alpha_score:.0f}s | Beta: {beta_score:.0f}s | Delta: {delta_score:.0f}s\n")
-
-history = [alpha_score]
-
-# STEP 6 & 7: GWO Position Update Loop
+# STEP 4-7: GWO main loop
 for t in range(MAX_ITER):
-    a = 2.0 - t * (2.0 / MAX_ITER)
-    for i in range(NUM_WOLVES):
-        r1, r2 = np.random.rand(NUM_TASKS), np.random.rand(NUM_TASKS)
-        A1, C1 = 2 * a * r1 - a, 2 * r2
-        X1 = alpha - A1 * np.abs(C1 * alpha - wolves[i])
-        
-        r1, r2 = np.random.rand(NUM_TASKS), np.random.rand(NUM_TASKS)
-        A2, C2 = 2 * a * r1 - a, 2 * r2
-        X2 = beta - A2 * np.abs(C2 * beta - wolves[i])
-        
-        r1, r2 = np.random.rand(NUM_TASKS), np.random.rand(NUM_TASKS)
-        A3, C3 = 2 * a * r1 - a, 2 * r2
-        X3 = delta - A3 * np.abs(C3 * delta - wolves[i])
-        
-        wolves[i] = np.clip((X1 + X2 + X3) / 3.0, 0.0, 1.0)
-        
-    # Re-evaluate & Update Alpha, Beta, Delta
-    for i in range(NUM_WOLVES):
-        ms, _ = calculate_makespan(wolves[i])
-        if ms < alpha_score:
-            alpha_score, alpha = ms, wolves[i].copy()
-    history.append(alpha_score)
-    print(f"Iteration {t+1} | Best Makespan (Alpha) = {alpha_score:.0f}s")
+    order = np.argsort(scores)
+    alpha, beta, delta = (wolves[order[k]].copy() for k in range(3))
+    a = 2.0 - 2.0 * t / MAX_ITER
 
-# STEP 8: Output Final Optimized Schedule
-best_vm_indices = np.round(alpha).astype(int)
-final_ms, final_loads = calculate_makespan(alpha)
+    for i in range(NUM_WOLVES):
+        Xs = []
+        for leader in (alpha, beta, delta):
+            r1, r2 = np.random.rand(NUM_TASKS), np.random.rand(NUM_TASKS)
+            A, C = 2 * a * r1 - a, 2 * r2
+            D = np.abs(C * leader - wolves[i])
+            Xs.append(leader - A * D)
+        wolves[i] = np.clip(sum(Xs) / 3.0, 0, NUM_VMS - 1)
+
+    scores = np.array([makespan(w)[0] for w in wolves])
+    if scores.min() < best_score:
+        best_score, best_pos = scores.min(), wolves[scores.argmin()].copy()
+    best_hist.append(best_score)
+    avg_hist.append(scores.mean())
+    if (t + 1) % 10 == 0:
+        print(f"Iteration {t+1:03d} | Best Makespan (Alpha) = {best_score:.3f}s | Avg = {avg_hist[-1]:.3f}s")
+
+# STEP 8: Output
+final_ms, loads = makespan(best_pos)
+assign = np.clip(np.round(best_pos).astype(int), 0, NUM_VMS - 1)
 print("\n--- Final Optimized Schedule ---")
-print("Optimized Task Allocation:", [f"VM{v+1}" for v in best_vm_indices])
-print(f"VM1 Execution Time: {final_loads[0]:.0f}s | VM2 Execution Time: {final_loads[1]:.0f}s")
-print(f"Minimized Makespan: {final_ms:.0f} seconds")
+print("Task -> VM :", [f"T{i+1}->VM{v+1}" for i, v in enumerate(assign)])
+for j in range(NUM_VMS):
+    print(f"VM{j+1} ({vm_mips[j]:.0f} MIPS) load: {loads[j]:.3f}s")
+print(f"Minimized Makespan : {final_ms:.3f} s")
+print(f"Theoretical lower bound: {task_len.sum() / vm_mips.sum():.3f} s")
 
-plt.plot(range(len(history)), history, marker='o', color='darkorange')
-plt.xlabel("Iteration"); plt.ylabel("Makespan (Seconds)"); plt.title("GWO - Cloud Task Scheduling")
-plt.grid(True); plt.show()
+plt.plot(range(len(best_hist)), best_hist, marker='o', markersize=3, color='darkorange', label="Alpha (best)")
+plt.plot(range(len(avg_hist)), avg_hist, linestyle='--', color='gray', label="Pack average")
+plt.xlabel("Iteration"); plt.ylabel("Makespan (Seconds)")
+plt.title("GWO - Cloud Task Scheduling")
+plt.legend(); plt.grid(True); plt.show()

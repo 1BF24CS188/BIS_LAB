@@ -1,98 +1,77 @@
 import numpy as np
 import matplotlib.pyplot as plt
+from sklearn.datasets import make_classification
+from sklearn.naive_bayes import GaussianNB
+from sklearn.model_selection import cross_val_score
 
 print("==========================================================")
 print("Name: Varshita | USN: 1BF24CS188")
-print("Program 2: PSO - Email Spam Detection Feature Selection")
+print("Program 5: PSO - Email Spam Detection Feature Selection")
 print("==========================================================")
 
-# STEP 1: Problem Setup & Email Feature Representation (From Observation Book)
-sample_email = "Congratulations! You have won a FREE Iphone. Click to claim your prize"
-feature_names = ["F1 (Contains FREE)", "F2 (Contains WIN)", "F3 (Number of links)", 
-                 "F4 (Capital letters)", "F5 (Sender information)"]
-NUM_FEATURES = 5
+# STEP 1: Synthetic "email feature" dataset (20 features, only some are useful)
+# Think of columns as: FREE count, WIN count, links, capital ratio, sender score, etc.
+np.random.seed(1)
+NUM_FEATURES = 20
+X_data, y_data = make_classification(n_samples=600, n_features=NUM_FEATURES,
+                                     n_informative=6, n_redundant=2,
+                                     n_repeated=0, flip_y=0.03,
+                                     class_sep=1.0, random_state=1)
+feature_names = [f"F{i+1}" for i in range(NUM_FEATURES)]
 
-# Fitness Function: Fitness = 1 - Accuracy (Lower fitness = higher classification accuracy)
-def evaluate_feature_subset(binary_mask):
-    key = tuple(binary_mask.astype(int))
-    known_scores = {
-        (1, 1, 0, 1, 0): 0.90,
-        (1, 0, 1, 1, 1): 0.95,
-        (0, 1, 1, 0, 1): 0.85
-    }
-    if key in known_scores:
-        acc = known_scores[key]
-    else:
-        weights = np.array([0.25, 0.15, 0.25, 0.20, 0.15])
-        acc = min(0.96, 0.65 + 0.32 * np.sum(binary_mask * weights))
-    return round(1.0 - acc, 4)
+def fitness(mask):
+    # Fitness = 1 - Accuracy (Naive Bayes, 3-fold CV); tiny tie-break for fewer features
+    if mask.sum() == 0:
+        return 1.0
+    acc = cross_val_score(GaussianNB(), X_data[:, mask == 1], y_data, cv=3).mean()
+    return (1.0 - acc) + 0.001 * mask.sum() / NUM_FEATURES
 
-# STEP 2: Initialize 3 Particles, Positions (X), Velocities (V), and Parameters
-X = np.array([
-    [1, 1, 0, 1, 0],  # P1
-    [1, 0, 1, 1, 1],  # P2
-    [0, 1, 1, 0, 1]   # P3
-], dtype=float)
+# STEP 2: Parameters and random swarm (binary positions, real velocities)
+NUM_PARTICLES, MAX_ITER = 12, 30
+w, c1, c2, VMAX = 0.7, 1.5, 1.5, 4.0
+X = (np.random.rand(NUM_PARTICLES, NUM_FEATURES) < 0.5).astype(int)
+V = np.random.uniform(-1, 1, (NUM_PARTICLES, NUM_FEATURES))
 
-V = np.array([
-    [0.1, 0.2, 0.1, 0.2, 0.1],  # V1
-    [0.2, 0.1, 0.2, 0.1, 0.2],  # V2
-    [0.1, 0.1, 0.2, 0.1, 0.1]   # V3
-], dtype=float)
+# STEP 3-4: Evaluate, set pbest / gbest
+fit = np.array([fitness(x) for x in X])
+pbest, pbest_fit = X.copy(), fit.copy()
+g = int(fit.argmin())
+gbest, gbest_fit = X[g].copy(), fit[g]
+baseline_acc = cross_val_score(GaussianNB(), X_data, y_data, cv=3).mean()
+print(f"Accuracy with ALL {NUM_FEATURES} features: {baseline_acc*100:.1f}%")
+print(f"Initial gbest fitness: {gbest_fit:.4f}")
 
-w, c1, c2 = 0.5, 2.0, 2.0
-MAX_ITER = 5
+best_hist, avg_hist = [gbest_fit], [fit.mean()]
 
-# STEP 3 & 4: Evaluate Initial Fitness & Set pbest, gbest
-fitness = np.array([evaluate_feature_subset(x) for x in X])
-pbest = X.copy()
-pbest_fitness = fitness.copy()
-gbest = pbest[np.argmin(pbest_fitness)].copy()
-gbest_fitness = np.min(pbest_fitness)
-
-print(f"\nSample Email: \"{sample_email}\"")
-print("--- Initial Swarm State ---")
-for i in range(len(X)):
-    print(f"P{i+1}: Position={X[i].astype(int).tolist()} | Accuracy={(1-fitness[i])*100:.0f}% | Fitness={fitness[i]:.2f}")
-print(f"Initial Gbest: {gbest.astype(int).tolist()} (Fitness = {gbest_fitness:.2f})\n")
-
-history = [gbest_fitness]
-
-# STEP 5: Iterative Velocity & Binary Position Updates
+# STEP 5: Binary PSO loop
 for it in range(1, MAX_ITER + 1):
-    # Use r1=0.5, r2=0.5 on Iteration 1 to match exact hand-calculated trace
-    r1, r2 = (0.5, 0.5) if it == 1 else (np.random.rand(), np.random.rand())
-    
-    for i in range(len(X)):
-        # Update Velocity: V(t+1) = w*V(t) + c1*r1*(pbest - X) + c2*r2*(gbest - X)
+    for i in range(NUM_PARTICLES):
+        r1, r2 = np.random.rand(NUM_FEATURES), np.random.rand(NUM_FEATURES)
         V[i] = w * V[i] + c1 * r1 * (pbest[i] - X[i]) + c2 * r2 * (gbest - X[i])
-        
-        # Update Continuous Position & Binarize (threshold >= 0.5 -> 1 else 0)
-        X_cont = X[i] + V[i]
-        X[i] = (X_cont >= 0.5).astype(float)
-        
-        if it == 1 and i == 0:
-            print(f"Iter 1 Trace (P1): V_new={np.round(V[i], 2).tolist()} -> X_cont={np.round(X_cont, 2).tolist()} -> Binary X1={X[i].astype(int).tolist()}")
-            
-        # Evaluate New Fitness & Update pbest / gbest
-        score = evaluate_feature_subset(X[i])
-        if score < pbest_fitness[i]:
-            pbest_fitness[i] = score
-            pbest[i] = X[i].copy()
-            if score < gbest_fitness:
-                gbest_fitness = score
-                gbest = X[i].copy()
-                
-    history.append(gbest_fitness)
-    print(f"Iteration {it} | Gbest={gbest.astype(int).tolist()} | Best Fitness={gbest_fitness:.2f} | Accuracy={(1-gbest_fitness)*100:.0f}%")
+        V[i] = np.clip(V[i], -VMAX, VMAX)
+        prob = 1.0 / (1.0 + np.exp(-V[i]))                 # sigmoid -> probability of bit = 1
+        X[i] = (np.random.rand(NUM_FEATURES) < prob).astype(int)
+        fit[i] = fitness(X[i])
+        if fit[i] < pbest_fit[i]:
+            pbest_fit[i], pbest[i] = fit[i], X[i].copy()
+        if fit[i] < gbest_fit:
+            gbest_fit, gbest = fit[i], X[i].copy()
+    best_hist.append(gbest_fit)
+    avg_hist.append(fit.mean())
+    if it % 5 == 0 or it == 1:
+        acc = 1 - gbest_fit
+        print(f"Iteration {it:02d} | Best Fitness = {gbest_fit:.4f} | Features used = {gbest.sum()}")
 
-# STEP 6: Display Selected Features & Classification Decision
-selected_feats = [feature_names[idx] for idx, val in enumerate(gbest) if val == 1]
+# STEP 6: Output
+selected = [feature_names[i] for i in range(NUM_FEATURES) if gbest[i] == 1]
+final_acc = cross_val_score(GaussianNB(), X_data[:, gbest == 1], y_data, cv=3).mean()
 print("\n--- Final Output ---")
-print("Best Feature Combination (gbest):", gbest.astype(int).tolist())
-print("Selected Features:", selected_feats)
-print("Classification Result: SPAM EMAIL DETECTED")
+print("Best Feature Mask (gbest):", gbest.tolist())
+print("Selected Features        :", selected)
+print(f"Accuracy with selected   : {final_acc*100:.1f}% (vs {baseline_acc*100:.1f}% using all)")
 
-plt.plot(range(len(history)), history, marker='s', color='red')
-plt.xlabel("Iteration"); plt.ylabel("Fitness (1 - Accuracy)"); plt.title("PSO - Email Spam Feature Selection")
-plt.grid(True); plt.show()
+plt.plot(range(len(best_hist)), best_hist, marker='s', color='red', label="gbest fitness")
+plt.plot(range(len(avg_hist)), avg_hist, linestyle='--', color='gray', label="Swarm average")
+plt.xlabel("Iteration"); plt.ylabel("Fitness (1 - Accuracy)")
+plt.title("PSO - Email Spam Feature Selection")
+plt.legend(); plt.grid(True); plt.show()
